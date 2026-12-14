@@ -1,0 +1,11 @@
+# Versions with which check_report.txt was produced (Python 3.13).
+numpy==2.4.4
+torch==2.13.0
+jsonschema==4.26.0
+nlopt==2.11.0
+cma==4.4.4
+# bayesopt.py only
+scipy==1.18.0
+gpytorch==1.15.2
+linear_operator==0.6.1
+botorch==0.18.1

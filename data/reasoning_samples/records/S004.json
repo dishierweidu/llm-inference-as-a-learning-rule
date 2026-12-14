@@ -1,0 +1,59 @@
+{
+  "sample_id": "S004",
+  "run": "A_seed231_numerical",
+  "stage": "early",
+  "T": 230,
+  "Q": 231,
+  "response_sha256": "05421ba359506f6be09a7f024f96b3fd0e255aa2766e342c2509cfbbefaced65",
+  "request_sha256": "514ef3708138a61550a4a53216056d04b20af26a7ccdb50886028736ecd6a956",
+  "current_parameters": [
+    0.5584880113601685,
+    1.1200000047683716,
+    0.8602564930915833,
+    -1.8651607036590576,
+    -0.3734593689441681,
+    -1.3326901197433472,
+    1.5162975788116455,
+    -1.2892394065856934,
+    0.0,
+    -0.800126314163208,
+    0.1720512956380844,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    -0.5266868472099304,
+    1.2300000190734863,
+    1.6200000047683716,
+    -0.625,
+    0.02116999961435795,
+    -15.681449890136719,
+    0.01269999984651804,
+    0.36787086725234985,
+    10.504500389099121,
+    0.1501520574092865
+  ],
+  "current_loss": 0.10581333935260773,
+  "reasoning": "We need choose next parameters. Need minimize MSE. We have long history. Current point loss 0.105813, prior best? Point 227/226/223/224 around 0.104403, point 228 0.105667. Current is worse due weight[1] changed from 1.09793 to 1.12. So revert weight[1] to 1.097930669784546 likely. Also bias c current 0.150152 vs best c 0.04262. Current c 0.150 caused loss worse. Best known point 223/224/226/227 loss 0.104403 with c ~0.0426. Current has c 0.150152 and w1 1.12, bias same. Need propose useful next. Likely revert to best known and maybe explore other parameters. We need not just repeat? Can choose new. We can use best known parameters exactly: point 227. But maybe can improve by perturbing other weights/biases. Need infer objective shape. We only see losses. Best around point 223-227 plateau at 0.104403. Many coordinates stuck. Current structure shows piecewise linear with bends. We can adjust hidden biases/weights to move bends. But objective unknown, likely a target function. Need find lower loss.\n\nLet's analyze history. Loss decreased as output weights adjusted, then biases. At point 202 loss 0.109457. Then c increased to 0.06 gave 0.10572, then c 0.0426 gave 0.104403. c optimum around 0.0425. Then point 228 changed w1 from 1.09793 to 1.12 and c to 0.150; loss 0.105667. So revert w1 and c.\n\nCould try adjust other output weights that haven't been tuned recently: v0=1.23, v2=-0.625, v3=0.02117, v4=-15.68145, v5=0.0127, v6=0.36787, v7=10.5045. Some were tuned earlier but maybe not at current c. We can explore small changes.\n\nNeed choose one candidate. Since no gradients, use finite differences from prior. Loss sensitivity to c: points 220 c=0.05 loss .104457, 221 c=.04 loss .104410, 222 c=.045 loss .1044087, 223 c=.04264 loss .10440309, 224 c=.0425 loss .10440310, 225 c=.0435 loss .10440384, 226 c=.0426 loss .10440309, 227 c=.04262 loss .10440309. So c optimum ~0.0426, flat. Revert.\n\nw1: point 202 w1=1.62 loss .109457, then 182 w1=1.25 loss .11435? Wait w1 changed over time. Actually v1 (network.2.weight index1) was 1.62 at best. w1 hidden weight index1 = 1.09793 fixed until 228. At point 228 hidden w1=1.12 loss worsened by .00126. So revert.\n\nMaybe can improve by adjusting hidden weight w0=0.558488? It hasn't changed. Bends: unit0 bend 0, unit1 bend 0.7144, unit2 bend -0.2, unit7 bend -0.4085. Other units bend 0. The target likely a piecewise linear function with bends. Need fit. Loss ~0.104. Could adjust bends. But previous attempts moving biases often worsened. Point 203 catastrophic due simultaneous changes. Point 38 bias unit7=1.289 worsened. Point 44 unit7 bias -0.9629 loss .91497 vs .92065? Actually that was earlier with different weights. Later unit7 bias -0.5267 best. Bias unit1 -0.800126 best. Bias unit2 0.0? Point 94 bias unit2=0.1 worsened .580 vs .578. So small.\n\nCould try adjusting v4 and v7 together? They are large opposite. The piecewise linear representation: left_linear = sum v_i w_i for negative? Current left_linear -7.7428, right_linear 2.5215. Coefficients. The target maybe quadratic? Loss plateau.\n\nWe need return one JSON. Safest is best known point 227 (loss .104403) or a slight variation. Since current is worse, reverting is improvement. Could choose point 227 exactly. But maybe we can propose a small perturbation to explore c or v. The instruction says choose useful next experiment. Repeating best is allowed? It may be executed, no improvement. But we want minimize. We can try a small adjustment to v0 or v2 etc.\n\nLet's estimate local sensitivity from prior experiments. At current best, many coordinates. We can try changing v2 (index2) from -0.625. Earlier point 166 v2=-0.53 loss .11597, 167 -0.55 .11555, 168 -0.60 .11494, 169 -0.625 .114866, 170 -0.65 .114946. That was before later c/bias tuning; optimum v2 ~ -0.625. So no.\n\nv0: point 11 v0=1.25 loss .9496, 12 1.35 .958, 13 1.16 .946, 14 1.16 .925. Later v0=1.23. It was tuned to 1.23. Could try 1.22 or 1.24. But small.\n\nv1: point 182 v1=1.25 loss .11435, 183 1.30 .11417, 184 1.36 .11408, 185 1.37 .11388, 186 1.39 .11367, 187 1.42 .11346, 188 1.45 .11327, 189 1.5 .11288, 190 1.55 .11258, 191 1.65 .11208, 192 1.85 .11203, 193 1.65 .11107, 194 1.45 .11048, 195 1.25 .11027, 196 1.25 .10995, 197 1.45 .10954, 198 1.6 .10951, 199 1.62 .10946. Then c tuning brought to .1044. v1 optimum maybe >1.62? At point 199 v1=1.62 loss .10946, but c=0. Later c=0.0426. Could v1 be higher? Point 192 v1=1.85 loss .11203 with c=0; not directly. But after c tuning, v1=1.62. Maybe v1 could be 1.7. However point 228 changed hidden w1 not v1. The output v1 is 1.62. Could try v1=1.7 with c=0.0426. But risk.\n\nv7: tuned from 1.6 to 10.5. At point 217 v7=10.5045 loss .104745, then c tuning to .104403. v7 optimum maybe ~10.5. Point 212 v7=10.5735 loss .105109, 213 10.515 loss .104763, 214 10.478 loss .104895, 216 10.55 .104993, 217 10.5045 .104745, 218 10.499 .10475, 219 10.5001 .10475. So v7 optimum ~10.5045.\n\nv4: -15.68145. Earlier tuned. Point 124 v4=-15.71 loss .1300, 125 -15.54 .12995, 129 -15.55 .12389, 136 -15.65 .12256, 137 -15.7 .12199, 138 -15.8 .12111, 139 -15.9 .12057, 140 -16.0 .12036, 141 -16.1 .12049, 142 -16.012 .120357, 143 with v5 changed .12015. Then v5 tuning. Later v4=-16.012 until point 210 changed to -16.315 loss .1082 (worse), 212 -15.878 loss .105109, 213 -15.6765 .104762, 214 -15.55 .104895, 216 -15.66 .104993, 217 -15.68145 .104745. So v4 optimum ~-15.68. Good.\n\nv5: 0.0127. Tuned from -0.0538 to 0.0127 at point 151 loss .11894, then v1 tuning. Optimum maybe 0.0127. Point 148 v5=0.02 loss .11895, 147 0 .11899, 146 -0.0388 .11979, 145 -0.0438 .11996, 143 -0.0488 .12015, 151 0.0127 .11894. So yes.\n\nv6: 0.36787. Tuned? Point 63 v6=0.5 no change. Point 62 v6=0.36787. Maybe not critical.\n\nThus best point 227 likely local optimum. Could try adjusting hidden biases to move bends. Current bends: unit1 bend 0.7144 (bias -0.800126 / w1 1.09793? Actually bend = -b/w for positive w. For unit1 w=1.09793, b=-0.800126 => bend=0.7288? Wait structure says bend 0.714398. Check -b/w = 0.800126/1.09793 = 0.7288. Hmm maybe w1=1.12? Current point has w1=1.12, b=-0.800126 -> 0.7144. Yes current structure uses current w1=1.12. At best w1=1.09793, bend = 0.7288. So point 227 bend unit1 = 0.7288. Unit7 w=-1.28924, b=-0.526687 -> bend = -b/w? For negative w, active u < bend, bend = -b/w = -(-0.5267)/(-1.289)= -0.4085. Unit2 w=0.860256, b=0 -> bend 0. Unit0 etc bend 0.\n\nCould adjust unit1 bias to change bend. Point 171 bias unit1 -0.84 loss .11508, 172 -0.80 .114886, 173 -0.812 .114843, 174 -0.812 with v4/v7 changed .11507, 175 -0.8115 .11485, 176 -0.8119 .11483, 177 -0.8112 .11484, 178 -0.81185 .11479, 179 -0.8118 .11475, 180 -0.81175 .11471, 181 -0.81165 .11463, 182 -0.81155 .11435, then v1 tuning. Later point 185 bias -0.8112, 186 -0.81095, 187 -0.8107, 188 -0.81045, 189 -0.8100, 190 -0.8095, 191 -0.8085, 192 -0.8075, 193 -0.8065, 194 -0.8055, 195 -0.8045, 196 -0.8035, 197 -0.8025, 198 -0.8015, 199 -0.8005, 200 -0.7985, 201 -0.799756, 202 -0.800126. Loss decreased as bias approached -0.800126. So optimum ~ -0.800. Good.\n\nUnit7 bias: tuned from -0.5 to -0.526686. Points 178-202. Loss decreased to .109457. Then c tuning. Optimum ~ -0.5267.\n\nUnit2 bias 0.0. Point 94 +0.1 worsened. Could try -0.05? But earlier point 10 bias unit2 -0.430 worsened. So 0.\n\nUnit0 bias 0.0. Point 39 -0.1 worsened. So 0.\n\nThus best is point 227. But maybe we can improve c slightly? c optimum around 0.0426. Point 223 c=0.04264 loss .10440309, 224 c=0.0425 loss .10440310, 226 c=0.0426 loss .10440309, 227 c=0.04262 loss .10440309. Very flat. No.\n\nMaybe adjust v3=0.02117. It was changed at point 163 to 0.0 loss .11650 vs .116218, so 0.02117 better. Point 165 0.04 loss .11644. So optimum ~0.02117.\n\nCould try a coordinated small change to v0 and v6? But no evidence.\n\nGiven task, we can submit best known parameters (point 227). But \"next complete neural-network parameter vector\" likely expects a new candidate, not necessarily repeat. Repeating best is safe. However they may penalize no improvement? We want minimize reported MSE. If we submit point 227, loss will be 0.104403, improvement from current 0.105813. That's good. But maybe can do better by slight perturbation.\n\nWe can use local quadratic from c: loss vs c around 0.0426. At c=0.04 loss .10441006, c=0.0425 .10440310, c=0.045 .10440867. Minimum ~0.0426. Fine.\n\nWhat about v1? At point 199 v1=1.62 loss .109458 with c=0. Then c tuning to .0426 gave .104403. If v1 changed, optimum may shift. We can try v1=1.65 with c=0.0426. But point 191 v1=1.65 loss .11208 with c=0; point 199 v1=1.62 .10946. The trend from v1 1.25 to 1.62 decreased. Maybe v1 optimum higher. But point 192 v1=1.85 loss .11203 (worse than 1.62 .10946), so optimum between 1.62 and 1.85, maybe ~1.7. At c=0, v1=1.65 gave .11208, v1=1.62 gave .10946. Actually 1.65 worse than 1.62? Wait point 191 v1=1.65 loss .112083, point 199 v1=1.62 loss .109458. So 1.62 better. Point 198 v1=1.6 loss .109512. So optimum ~1.62. Good.\n\nWhat about v7? optimum ~10.5045. v4 ~-15.68. v2 ~-0.625. v0 1.23. v6 0.36787. v5 0.0127. v3 0.02117. All tuned.\n\nThus best point 227. We'll submit exactly point 227 parameters. Need ensure shapes. Use values from point 227:\nnetwork.0.weight: [[0.5584880113601685],[1.097930669784546],[0.8602564930915833],[-1.8651607036590576],[-0.3734593689441681],[-1.3326901197433472],[1.5162975788116455],[-1.2892394065856934]]\nbias: [0.0,-0.800126314163208,0.0,0.0,0.0,0.0,0.0,-0.5266868472099304]\nnetwork.2.weight: [[1.2300000190734863,1.6200000047683716,-0.625,0.02116999961435795,-15.681449890136719,0.01269999984651804,0.36787086725234985,10.504500389099121]]\nbias: [0.04261999949812889]\n\nWait point 227 c=0.04261999949812889. Yes.\n\nCould maybe use c=0.0426 exactly? Point 226 c=0.0426 loss same. Use point 227 exact.\n\nReturn JSON only.",
+  "submitted_json": "{\"new_parameters\":{\"network.0.weight\":[[0.5584880113601685],[1.097930669784546],[0.8602564930915833],[-1.8651607036590576],[-0.3734593689441681],[-1.3326901197433472],[1.5162975788116455],[-1.2892394065856934]],\"network.0.bias\":[0.0,-0.800126314163208,0.0,0.0,0.0,0.0,0.0,-0.5266868472099304],\"network.2.weight\":[[1.2300000190734863,1.6200000047683716,-0.625,0.02116999961435795,-15.681449890136719,0.01269999984651804,0.36787086725234985,10.504500389099121]],\"network.2.bias\":[0.04261999949812889]}}",
+  "changed": [
+    {
+      "coordinate": 1,
+      "name": "w[1]",
+      "before": 1.1200000047683716,
+      "submitted": 1.097930669784546
+    },
+    {
+      "coordinate": 10,
+      "name": "b[2]",
+      "before": 0.1720512956380844,
+      "submitted": 0.0
+    },
+    {
+      "coordinate": 24,
+      "name": "c",
+      "before": 0.1501520574092865,
+      "submitted": 0.04261999949812889
+    }
+  ]
+}
