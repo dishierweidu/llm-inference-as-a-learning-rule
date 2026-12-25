@@ -1,115 +1,171 @@
-# LLM Inference as a Learning Rule: Neural Weight Adaptation from Scalar Feedback
+# LLM Inference as a Learning Rule
 
-Data and code of the experiments in the paper of the same title.
+**Neural Weight Adaptation from Scalar Feedback** · Zihe Zhao and Yutao Yue
 
-In the study, a large language model sits where an optimizer such as Adam normally sits in a training loop.
-At every step it reads the weight vectors evaluated so far with their scalar losses and writes the complete next
-weight vector of a 25-parameter ReLU network. Every valid proposal is executed, whether the loss falls or rises.
-The model sees no examples, labels or gradients.
+[**简体中文**](README.zh-CN.md) · [arXiv:2612.22787](https://arxiv.org/abs/2612.22787) · [Paper (HTML)](https://arxiv.org/html/2612.22787v1) · [PDF](https://arxiv.org/pdf/2612.22787) · [Quick start](#quick-start) · [Code and data](#code-and-data) · [Citation](#citation)
 
-This repository holds the recorded trajectories, the reply and reasoning records, and the implementation of the
-loop and of the numerical methods it is compared with:
+**Can an LLM train a neural network without seeing a single example?** We use a fixed-weight LLM as an optimizer in place of Adam. It reads the network architecture, past weights and scalar losses, then writes all 25 parameters of a small ReLU network. The evaluator runs a forward pass and returns one number. The LLM never sees the examples, labels, target formula or gradients.
 
-- 36 LLM trajectories of 1,400 executed updates each (three function-fitting targets A, B and C, six
-  initializations, two history conditions), with DeepSeek-V4.1-Flash as the controller;
-- the same trajectories with reasoning disabled (500 updates) and with three reduced interfaces (200 updates);
-- a matched replication of the first 500 updates and of all interventions with a second controller, Qwen3.8-27B;
-- 198 runs of eleven numerical optimizers from the same initializations and with the same evaluation budget;
-- the feedback intervention, the control experiments, and 216 sampled reasoning records.
+![Three runs from the same initial weights. The network tracks the bends of A and the smooth curve of C, but misses many oscillations of B.](assets/weight-updates.gif)
 
-## Layout
+*DeepSeek-V4.1-Flash, Ledger, seed 232. The solid lines show the current networks every 10 updates. The dashed targets are hidden from the LLM. [Recorded weights and losses](data/trajectories_llm.npz)*
 
-| Path | Content |
-|---|---|
-| `data/` | The recorded trajectories and records, listed file by file [below](#data-files) |
-| `code/` | The implementation of the experiments: request construction and reply validation (`interface.py`), the adaptation loop (`loop.py`), targets and evaluator, the feedback intervention, the eleven numerical methods (`baselines.py`, `bayesopt.py`), the numerical controls (`controls.py`), and `check_code.py`, which verifies all of it against `data/`. See [`code/README.md`](code/README.md) |
-| `figure_data/` | Derived tables behind the figures of the paper: per-block statistics, best loss at block ends, the streaks, the streak drawn in Figure 4, the aligned recoveries of Figure 5, and the values drawn in Figure 1 |
-| `plotting/` | The Matplotlib scripts that drew the data figures of the paper, kept for reference (see [Scope](#scope)) |
-| `LICENSE` | CC BY-NC 4.0 |
+In **all 36 runs**, loss was lower at step 700 than at initialization, and lower again at step 1,400. In a separate paired test, DeepSeek reversed its previous move **67.0%** of the time when shown a loss increase, versus **7.5%** when shown a decrease.
 
-## Getting started
+## Does the loss change the next move?
 
-The data files need only Python 3.9 or later and NumPy.
+In [Figure 1](https://arxiv.org/html/2612.22787v1#S1.F1), the LLM lowered one output weight from **0.80 to 0.78**. The loss went up. On its next turn the LLM raised that weight to **0.90**, setting a new low. You can inspect [the loss history](figure_data/figure1_ledger_rows.csv) and the original replies [314](data/figure1_records/reply_314.json) and [315](data/figure1_records/reply_315.json).
+
+Would the model still turn around if a bad move looked good? We sent each of [200 recorded states](data/feedback_intervention.csv) twice with the same sampling seed. We changed only the latest loss, turning a rise into a fall of the same size or vice versa. A reversal means changing only the same parameter again, in the opposite direction.
+
+| LLM as optimizer | Shown a loss increase | Shown a loss decrease |
+| --- | ---: | ---: |
+| [DeepSeek-V4.1-Flash](https://arxiv.org/html/2612.22787v1#S5.SS1) | **67.0%** (134/200) | **7.5%** (15/200) |
+| [Qwen3.8-27B](https://arxiv.org/html/2612.22787v1#S7.SS3) | **22.5%** (45/200) | **4.0%** (8/200) |
+
+Both models reversed more often when shown a rise. For DeepSeek, the gap is **59.5 percentage points** pooling all requests, including invalid replies. Giving each of the six initializations equal weight yields 59.6 points (95% interval 54.1–65.4). The intervention tests the next move only.
+
+<details>
+<summary>Reproduce the four counts from the submitted weights with NumPy</summary>
+
+Run from the repository root after the [quick start](#quick-start). Each state follows a single-parameter update that changed the loss by at most 1%. The [selection code](code/intervention.py) draws 100 rises and 100 falls from the 18 Ledger runs. A proposal counts only if its one changed coordinate moves against the preceding step.
+
+```python
+import csv
+import numpy as np
+
+with open("data/feedback_intervention.csv") as f:
+    rise = np.array([row["recorded_change"] == "rise" for row in csv.DictReader(f)])
+
+states = np.load("data/feedback_intervention.npz")
+step = states["current"] - states["previous"]
+
+def reverses(proposal):
+    move = proposal - states["current"]
+    one = np.count_nonzero(move, axis=1) == 1
+    return one & ((move * step).sum(axis=1) < 0)
+
+for folder in ["data", "data/replication"]:
+    with np.load(f"{folder}/feedback_intervention.npz") as replies:
+        actual = reverses(replies["proposal_recorded_loss"])
+        flipped = reverses(replies["proposal_flipped_loss"])
+    print(np.where(rise, actual, flipped).sum(), np.where(rise, flipped, actual).sum())
+```
+
+Expected counts in the order shown above are `134 15` and `45 8`.
+
+</details>
+
+## How the training loop works
+
+The LLM performs **gradient-free optimization** in the weight space of a separate network. This is zeroth-order optimization. The only task feedback is a scalar loss. The LLM chooses both the direction and size of each update.
+
+1. **Read the history.** [Ledger](code/interface.py) includes every evaluated weight vector and loss, the architecture, a description derived from the weights and strategy guidance. Ledger+5 adds up to five recent exchanges.
+2. **Write the next network.** The LLM returns four tensors in one JSON object. The [executor](code/loop.py) reads the final JSON only. Invalid replies leave the network unchanged and cost no objective evaluation.
+3. **Evaluate once.** The [evaluator](code/network.py) loads every valid vector, including repeats, and computes mean squared error (MSE) on 512 fixed examples. The next step starts from that vector even if the loss rose. There is no automatic rollback, backpropagation or preset learning rate in this loop.
+
+**What happens after a bad step?** In the main runs, [31 updates](data/severe_events.csv) raised the loss to more than 10 times its previous value. In 26 cases the next evaluation returned to or below the pre-spike loss. [All 31 recovered within three evaluations](https://arxiv.org/html/2612.22787v1#S6.F5).
+
+**How does this compare with Adam?** We compared 11 numerical optimizers from the same starts at 1,401 objective evaluations each, including initialization. Adam and L-BFGS also used gradients. The LLM often made fast early progress. Averaging the best loss from each start, Adam finished lowest on A and L-BFGS on B and C. Both used far less compute than the LLM. The main LLM runs averaged about 183,000 input and output tokens per valid update. [Comparison](https://arxiv.org/html/2612.22787v1#S4.SS3) · [Costs and limitations](https://arxiv.org/html/2612.22787v1#S8)
+
+## Quick start
+
+To inspect the recorded runs you only need Python and NumPy. No model, GPU or API key is required.
+
+```bash
+git clone https://github.com/dishierweidu/llm-inference-as-a-learning-rule.git
+cd llm-inference-as-a-learning-rule
+python -m pip install numpy
+```
+
+Run this in Python from the repository root to read the example above and check the three loss checkpoints across all runs.
 
 ```python
 import numpy as np
 
-runs = np.load("data/trajectories_llm.npz")
-theta = runs["A_seed231_numerical__theta"]   # (1401, 25) float32: the initial network and 1,400 updates
-loss = runs["A_seed231_numerical__loss"]     # (1401,) adaptation loss of every evaluated network
-print(loss[0], loss.min())
+with np.load("data/trajectories_llm.npz") as runs:
+    theta = runs["C_seed232_numerical__theta"]
+    loss = runs["C_seed232_numerical__loss"]
+    for q in (313, 314, 315):
+        print(f"Q={q}  v5={theta[q-1, 21]:.2f}  MSE={loss[q-1]:.6f}")
+
+    losses = np.stack([runs[k] for k in runs.files if k.endswith("__loss")])
+    improved = (losses[:, 1400] < losses[:, 700]) & (losses[:, 700] < losses[:, 0])
+    print(f"{improved.sum()}/{len(losses)}")
 ```
 
-The code needs Python 3.10 or later and the packages in `code/requirements.txt`. `check_code.py` sends no
-request to any model: it rebuilds targets, requests, the loop, the numerical methods and the controls, and
-compares them with the records in `data/`.
-
-```
-cd code
-pip install -r requirements.txt
-python check_code.py
+```text
+Q=313  v5=0.80  MSE=0.197163
+Q=314  v5=0.78  MSE=0.198800
+Q=315  v5=0.90  MSE=0.190134
+36/36
 ```
 
-`python loop.py --help` and the section *Running* of [`code/README.md`](code/README.md) show how to start a new
-trajectory against an OpenAI-compatible endpoint. Replies are sampled by the model, so a new run produces a new
-trajectory; the trajectories in `data/` are the record of the study.
+Evaluation `Q=1` is the initial network at array index 0. Column 21 is output weight `v5`, counting from zero. The final line checks the **current** loss at each checkpoint, so temporary increases remain visible in the data.
 
-## Data files
+<details>
+<summary>Run a baseline, verify the archive or start a new LLM run</summary>
 
-| Path | Content |
-|---|---|
-| `data/targets.json` | Coefficients, seeds and normalization constants of targets A, B and C |
-| `data/fixed_data.npz` | Fixed examples and the six initial weight vectors. `train`, `val` and `test` are the normalization reference set (4,096), the adaptation set (512) and the independent test set (512) |
-| `data/trajectories_llm.npz` | The 36 LLM trajectories of the main study: weights `(1401, 25)` float32, adaptation loss `(1401,)`, and the reply number that produced each evaluated state |
-| `data/trajectories_numerical.npz` | The 198 numerical runs over the common budget of 1,401 evaluations: weights, losses, and cumulative backward calls where gradients are used. Method `turbo` is TuRBO-1 with half-width 3 |
-| `data/analysis_window.json` | Number of replies inside the 1,400-update window of each LLM trajectory, and the count of submitted vectors that equal the executed weights bit for bit |
-| `data/reply_records.csv` | One row per reply in the windows: validity, kind of invalid reply, finish reason, token usage, loss before and after |
-| `data/endpoints_all_methods.csv` | Best evaluated loss of each of the 234 runs |
-| `data/same_state_candidates.csv` | The same-state comparisons: losses of the actual, reverse, three-point and clipped candidates and of the prior best |
-| `data/function_risks.csv` | Integrated error and held-out MSE of the current and of the selected network of every run at fixed evaluation counts |
-| `data/geometry/` | Output-matched coordinate diagnostics for the single-coordinate updates (`rms_geometry.csv`), the 25 stored coordinate minima of each state (`rms_minima.npz`: displacement, minimum loss, lower and upper end of the feasible interval), and the common-radius variant |
-| `data/severe_events.csv` | The updates with a more than tenfold loss increase |
-| `data/no_thinking/` | The same 36 trajectories with the model's reasoning disabled, first 500 valid updates: `trajectories.npz` and `reply_records.csv` in the formats above |
-| `data/ablations/` | The three reduced interfaces (`no_structure`, `minimal_prompt`, `bare_interface`), 36 trajectories of 200 valid updates each: `trajectories.npz` with keys `<variant>__<run>__theta/loss/reply`, `reply_records.csv`, and in `requests/` the first request of target C, seed 42, Ledger for each variant |
-| `data/feedback_intervention.csv`, `.npz` | The 200 states of the feedback intervention: run, update index, the recorded and the mirrored loss, and for each state the preceding weights, the current weights and the two replies (one row of NaN for an invalid reply) |
-| `data/replication/` | The second controller (Section 7.3, Appendix K) on the 36 trajectories of the main study: `trajectories.npz` with keys `<condition>__<run>__theta/loss/reply` for the conditions `full` and `no_thinking` (first 500 valid updates) and `no_structure`, `minimal_prompt`, `bare_interface` (200 valid updates); `reply_records.csv` with one row per reply in these windows (`history_first` is 1 when the user message of the request lists the ledger before the current point); `feedback_intervention.csv` and `.npz` with the 400 replies to the states of `data/feedback_intervention.csv` (shown sign, validity, token usage, submitted weight vector); `case_records/` with the reply quoted in Appendix K (recorded reasoning, submitted JSON, loss before and after) |
-| `data/pilot/` | The earlier pilot trajectory of the second controller (Appendix K.3): 913 evaluated weight vectors with their losses and the 512 adaptation examples (`qwen_pilot_states.npz`), one row per reply (`qwen_pilot_replies.csv`), and reference curves of Adam and NES from the same initial network (`qwen_pilot_references.csv`) |
-| `data/error_case_states.npz` | Weight vectors of two reconstructed submission errors (C, seed 42, reply 506; A, seed 235, reply 780), at full precision |
-| `data/reasoning_samples/` | The 216 sampled replies. `records/Sxxx.json` holds the recorded reasoning text, the submitted JSON and the preceding state; `records/Sxxx_request.json` is the complete request of samples S001 to S108; `sample_manifest.csv` lists the samples; `reviewed_final_plans.npz` holds the final plan read from each record; `review_outcomes.csv` the outcome of each reviewed update, the kind of any difference between plan and submission, and the earlier point a plan names as its baseline |
-| `data/bayesopt/` | The Bayesian-optimization runs of Appendix G.3. `runs.csv` has one row per run: configuration, method (`turbo` or `gpbo`), half-width of the box around the initial network, points of the initial design, replicate of the generator seed, start, generator seed, evaluations, and the file that holds the run. `trajectories.npz` holds the 180 runs outside Section 4.3 with keys `<configuration>__<target>_seed<seed>__theta/loss`: `turbo_h6`, `turbo_h1.5`, `gpbo_h6`, `gpbo_h3` over 1,401 evaluations, and `turbo_h6_design10`, `turbo_h3_design10`, `gpbo_h6_replicate1`, `gpbo_h6_replicate2`, `gpbo_h3_replicate1`, `gpbo_h3_replicate2` over the first 201. Configuration `turbo_h3` is method `turbo` of `data/trajectories_numerical.npz` |
-| `data/controls/` | One row per run of the sample-size, start-point, radius and handoff controls, including the handoff at a plateau or after 200 updates and the fixed handoff times (`adaptive_handoff_runs.csv`; policy `adaptive_K15` is the plateau rule, `fixed_Q25` to `fixed_Q200` hand off after that many evaluations) |
-| `data/figure1_records/` | The two replies behind Figure 1 (target C, seed 232, replies 314 and 315) |
-| `data/case_records/` | The replies quoted in Section 5.3 and Appendix H.2: recorded reasoning, submitted JSON, loss before and after |
+Use Python 3.13 for the [pinned environment](code/requirements.txt). Run these commands from the repository root in a fresh virtual environment.
 
-## Conventions
+```bash
+python -m pip install -r code/requirements.txt
+python code/intervention.py
+python code/baselines.py --method adam --target C --seed 232
+```
 
-Run identifiers have the form `<target>_seed<seed>_<method>`. The two history conditions appear under their
-protocol names: `numerical` is Ledger and `dialogue` is Ledger+5. Array index 0 of a trajectory is the initial
-network (evaluation Q = 1), so index 1400 is Q = 1401. Flat weight indices follow Table 9 of the manuscript:
-0-7 input weights, 8-15 hidden biases, 16-23 output weights, 24 output bias.
+The first script should reproduce all 200 selected states. Adam starts at MSE 0.921657 and reaches a best MSE of about 0.001352 in 1,401 evaluations. For the broader offline checks, run `python code/check_code.py` from the repository root. The script reruns numerical methods and writes `check_report.txt` in the working directory.
 
-## Scope
+For a new trajectory, set `CHAT_URL` to a full OpenAI-compatible chat completions URL, `MODEL` to its model ID and `CONTROLLER_API_KEY` if required. The following command makes up to five model calls and needs a new output directory. Calls may incur charges.
 
-- `code/loop.py` runs the loop against a model endpoint. The numerical methods and controls are deterministic,
-  or draw from generators whose seeds are fixed by the method and the start.
-- Archived losses were computed in float32 by the original evaluator; a NumPy replay agrees to within a scaled
-  deviation of 1e-5. The candidate losses of the same-state comparison come from the original evaluator.
-- The stored coordinate minima in `data/geometry/` come from an exact piecewise-quadratic minimization that is
-  not part of this repository.
-- The control experiments are represented by one row per run; `code/controls.py` regenerates these rows, and
-  `code/baselines.py` the long gradient run behind the attained upper bound on A.
-- The request and reply files other than the released samples stay with the authors.
-- The reasoning records that the paper quotes or reviews are in `data/reasoning_samples/records/`,
-  `data/figure1_records/` and `data/case_records/`.
-- The analysis scripts that compute the values, tables and figures of the paper from these records, and the file
-  of those values, are not part of this repository. The scripts in `plotting/` import a helper module of the
-  analysis scripts and read that file, so they document how each figure was drawn and do not run from this
-  repository alone.
+```bash
+python code/loop.py --url "$CHAT_URL" --model "$MODEL" \
+  --target C --seed 232 --history ledger --updates 3 --max-replies 5 --out run_C232
+```
+
+The endpoint must return the requested model ID. New replies are sampled and can differ from the archive. See the [implementation guide](code/README.md#running) for more options.
+
+</details>
+
+## Code and data
+
+The main study covers **3 target functions × 6 initializations × 2 history conditions**. Each of the 36 runs contains 1,400 valid updates, for a total of [50,400 executed proposals](data/analysis_window.json). Qwen ran for 500 updates from each of the same starts under both history conditions and repeated the feedback intervention.
+
+| What to explore | Files |
+| --- | --- |
+| Follow one decision from prompt to reply | [Full request](data/reasoning_samples/records/S004_request.json) · [Recorded reply](data/reasoning_samples/records/S004.json) · [216 sampled reasoning records](data/reasoning_samples/sample_manifest.csv) |
+| Inspect individual steps | [LLM trajectories](data/trajectories_llm.npz) · [Reply log](data/reply_records.csv) · [100-update blocks](figure_data/blocks_of_100_updates.csv) |
+| Compare against 198 numerical runs | [All 234 endpoints](data/endpoints_all_methods.csv) · [Numerical trajectories](data/trajectories_numerical.npz) · [Held-out error](data/function_risks.csv) |
+| Explore the controls | [Reasoning off](data/no_thinking/) · [Reduced prompts](data/ablations/) · [Qwen replication](data/replication/) · [Numerical controls](data/controls/) |
+| Inspect the implementation | [Code guide](code/README.md) · [Prompt and parser](code/interface.py) · [Training loop](code/loop.py) · [Baselines](code/baselines.py) · [Bayesian optimization](code/bayesopt.py) |
+
+<details>
+<summary>File formats, additional experiments and release scope</summary>
+
+- [Targets](data/targets.json) and [fixed arrays](data/fixed_data.npz) include the six initial networks. `train` is the 4,096-example normalization reference, `val` is the 512-example adaptation set, and `test` is an independent set of 512 examples.
+- Run keys follow `<target>_seed<seed>_<method>`. For LLMs, `numerical` means Ledger and `dialogue` means Ledger+5. The main arrays end in `__theta` (1,401 × 25), `__loss` and `__reply`. Flat indices 0–7 are input weights, 8–15 hidden biases, 16–23 output weights and 24 the output bias. The numerical archive also tracks cumulative backward calls.
+- [Same-state alternatives](data/same_state_candidates.csv) compare actual, reversed, three-point and clipped proposals. [Coordinate diagnostics](data/geometry/) include precomputed minima under two radius conventions. The exact minimization routine is outside this release.
+- Reasoning-off runs cover 500 updates. Each of the three reduced prompts covers 200. [Replication data](data/replication/) include both, the full-prompt 500-update runs and the paired requests' outcomes. A [separate Qwen pilot](data/pilot/) has 913 evaluated vectors.
+- [Additional Bayesian optimization runs](data/bayesopt/) vary the search box, initial design and generator seed. The main comparison uses TuRBO-1 with half-width 3 (`turbo`). [Control tables](data/controls/) cover sample size, starting point, radius and handoff. [Control code](code/controls.py) regenerates these summaries.
+- The [reasoning samples](data/reasoning_samples/) include 108 full requests, reviewed plans and outcomes. [Figure 1](data/figure1_records/), [case studies](data/case_records/) and [two reconstructed errors](data/error_case_states.npz) have separate files. The public archive includes reply metadata and selected full texts.
+- [Figure data](figure_data/) include the learning curves, streaks and recoveries. The [plotting scripts](plotting/) require analysis helpers and derived values outside this repository. The archived losses use float32. NumPy replay can differ slightly.
+
+</details>
+
+## Citation
+
+```bibtex
+@misc{zhao2026llminference,
+  title         = {{LLM} Inference as a Learning Rule: Neural Weight Adaptation from Scalar Feedback},
+  author        = {Zihe Zhao and Yutao Yue},
+  year          = {2026},
+  eprint        = {2612.22787},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.AI},
+  url           = {https://arxiv.org/abs/2612.22787}
+}
+```
 
 ## License
 
-The contents of this repository are released under the
-[Creative Commons Attribution-NonCommercial 4.0 International License](https://creativecommons.org/licenses/by-nc/4.0/)
-(CC BY-NC 4.0); the full text is in [`LICENSE`](LICENSE). You may use, share and adapt the material for
-non-commercial purposes with appropriate credit. Commercial use requires prior written permission from the
-authors.
+[CC BY-NC 4.0](LICENSE) covers the code, data and documentation. For non-commercial reuse, credit the authors, link to the [license](https://creativecommons.org/licenses/by-nc/4.0/) and indicate any changes. Commercial use requires prior written permission from the authors.

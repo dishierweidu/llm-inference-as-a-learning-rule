@@ -5,9 +5,8 @@ is built, how a reply is validated and executed, the adaptation loop, the eleven
 comparison, and the numerical controls. `check_code.py` verifies the code against the archived records in
 `../data`.
 
-The analysis scripts in `../scripts` are separate and need only NumPy. This folder needs the packages in
-`requirements.txt` (PyTorch, jsonschema, NLopt, pycma, and for `bayesopt.py` GPyTorch and BoTorch) and Python 3.10
-or later.
+For the [pinned dependencies](requirements.txt), use Python 3.13. To inspect the recorded runs with just
+NumPy, see the [quick start](../README.md#quick-start) or [中文快速上手](../README.zh-CN.md#快速上手).
 
 ## Files
 
@@ -21,7 +20,7 @@ or later.
 | `baselines.py` | Adam, L-BFGS, BOBYQA, CMA-ES, NES, SPSA, local random search, and the three coordinate controllers, each with its one fixed configuration | Section 4.3, Appendix C |
 | `bayesopt.py` | TuRBO-1 with the reference hyperparameters, and Gaussian-process Bayesian optimization with the BoTorch defaults and log expected improvement, on a box around the initial network | Section 4.3, Appendices C and G.3 |
 | `controls.py` | Sample-size, start-point, radius and handoff controls | Appendix G |
-| `check_code.py` | The checks listed below; `check_report.txt` is its output on this archive | |
+| `check_code.py` | Runs the checks below and writes `check_report.txt` in the working directory | |
 
 ## The loop
 
@@ -58,7 +57,10 @@ request of every trajectory uses the original order, so that both controllers re
 
 ## Running
 
-```
+Run the examples below from the `code/` directory after installing `requirements.txt`. Only the first
+command contacts a model endpoint. Replace the example URL and model name before running it.
+
+```bash
 python loop.py --url https://HOST/v1/chat/completions --model MODEL --target A --seed 231 --history ledger --updates 20 --out run_A231
 python baselines.py --method bobyqa --target A --seed 42
 python bayesopt.py --method turbo --target A --seed 42
@@ -89,8 +91,7 @@ character for character for requests.
    the reduced interfaces are rebuilt as well.
 4. **Loop.** The loop is driven with the archived submissions of all 36 main trajectories, with an invalid reply
    at every recorded position. Its losses, weight vectors, reply numbers and validity decisions equal the
-   archive. The default covers the first 100 updates of every trajectory; `--full` covers all 1,400, and
-   `check_report.txt` was produced with it.
+   archive. The default covers the first 100 updates of every trajectory. Use `--full` for all 1,400.
 5. **Intervention.** The selection rule reproduces the 200 archived states, and a request pair differs in the
    shown current loss and in nothing else.
 6. **Baselines.** The 180 runs of the ten methods of `baselines.py` are run again and equal
@@ -100,14 +101,13 @@ character for character for requests.
 7. **Controls.** The four tables in `data/controls/` are regenerated row by row.
 8. **Bayesian optimization.** The 18 TuRBO-1 runs of Section 4.3 are run again and equal
    `data/trajectories_numerical.npz`. The default covers their first 100 evaluations; `--full` covers all 1,401
-   and, for the 180 further runs of Appendix G.3 in `data/bayesopt/`, the first 100 evaluations of each;
-   `check_report.txt` was produced with it. A run on a prefix of the budget equals the prefix of the full run.
+   and, for the 180 further runs of Appendix G.3 in `data/bayesopt/`, the first 100 evaluations of each.
+   A run on a prefix of the budget equals the prefix of the full run.
 
-The exact agreement reported in `check_report.txt` was obtained with the package versions in
-`requirements.txt`. On another platform or version, floating-point results can differ in the last digit; the
-script then reports how many items agree exactly. In Bayesian optimization a last-digit difference can change
-which candidate is selected, after which a run follows another path; the script then reports the largest
-deviation of the best-loss curve.
+The release checks used the versions in `requirements.txt`. On another platform or version, floating-point
+results can differ in the last digit. The script then reports how many items agree exactly. In Bayesian
+optimization a last-digit difference can change which candidate is selected. If the run then follows
+another path, the script reports the largest deviation of the best-loss curve.
 
 ## Check against the complete record
 
@@ -126,5 +126,6 @@ released trajectories.
 - The code that queued requests and stored files during the experiments. It has no part in the content of a
   request or in the handling of a reply.
 - The offline analyses of the recorded trajectories (same-state alternatives, coordinate geometry, integrated
-  errors, statistics). They are in `../scripts`, with the scope stated in `../README.md`.
+  errors, statistics). The public repository includes [derived figure data](../figure_data/) and
+  [plotting scripts](../plotting/), which depend on analysis files outside this release.
 - The review of the sampled reasoning records, which was done by reading them.
